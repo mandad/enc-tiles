@@ -9,6 +9,7 @@
 import { createExpression, v8 } from "@maplibre/maplibre-gl-style-spec";
 import type { LayerSpecification } from "maplibre-gl";
 import { describe, expect, test } from "vitest";
+import { listIncludes } from "../../src/filters.js";
 import { SNDFRM04 } from "../../src/instructions/CALLSYMPROC.js";
 import { buildStyle, mentions } from "./evaluate.js";
 
@@ -170,7 +171,7 @@ describe.each(CALLERS)("%s sounding layers (%s)", (sourceLayer, attr) => {
     }
   });
 
-  test("keep the safety-depth text-color and draw no icon", () => {
+  test("keep the safety-depth text-color and draw only the swept mark", () => {
     for (const layer of layers) {
       const color = (layer.paint as Record<string, unknown>)["text-color"];
       expect(Array.isArray(color) && color.length).toBe(4);
@@ -180,7 +181,17 @@ describe.each(CALLERS)("%s sounding layers (%s)", (sourceLayer, attr) => {
         ["get", attr],
         SAFETY_DEPTH,
       ]);
-      expect(layer.layout).not.toHaveProperty("icon-image");
+      // The only icon is the swept bracket (swept-mark.test.ts).
+      expect((layer.layout as Record<string, unknown>)["icon-image"]).toEqual([
+        "case",
+        [
+          "all",
+          ["==", ["typeof", ["get", attr]], "number"],
+          listIncludes("TECSOU", "4", "6"),
+        ],
+        ["case", ["<=", ["get", attr], SAFETY_DEPTH], "SOUNDSB1", "SOUNDGB1"],
+        "",
+      ]);
     }
   });
 });

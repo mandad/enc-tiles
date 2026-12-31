@@ -1919,6 +1919,22 @@ export function SEABED01(config: LayerConfig): ExpressionSpecification {
 }
 
 /**
+ * Vertical icon-offset (px) of the SNDFRM04 swept bracket from the centre of
+ * its digits' text box. With icon-text-fit "width" MapLibre keeps the 13 px
+ * sprite height and centres it on the text box plus this offset, so the
+ * sprite top is at Y - 6.5. The raster sprite (day, dusk and night, 1x) has
+ * ink only in rows 6..12 of 13: row 6 faint, ticks in rows 7-10, bar in rows
+ * 11-12 (the @2x sheets match at rows 13..25 of 26). The symbols.json box
+ * (y 3.364, height 4.951) does not describe this raster; do not derive from
+ * it. So the first full tick row is at box centre + Y + 0.5. In the MapLibre
+ * 6.9 browser render the ink bottom of 11 px digits sits about 1.6 px below
+ * the box centre, so the clear gap is Y - 1.1. Y = 2.8 measured 1.1 to 1.2 px
+ * (centred) and 1.7 px (hazard text-offset) at DPR 1, 1.75 to 1.9 CSS px at
+ * DPR 2; pixel snapping moves it by up to half a pixel.
+ */
+export const SWEPT_MARK_OFFSET_Y = 2.8;
+
+/**
  * SNDFRM04 - 13.2.15 Symbolizing soundings, including safety depth
  * (S-52 PresLib 4.0, section 13.2.15; S-101 Rules/SNDFRM04.lua)
  *
@@ -1943,8 +1959,17 @@ export function SEABED01(config: LayerConfig): ExpressionSpecification {
  * underline mark, with no minus. The text renderer has no underline, and a
  * separate mark sprite that failed to load or lost a collision would turn a
  * drying height into a depth. A leading ASCII "-" cannot fail that way, so
- * -1.2 prints "-1.2" and 0 prints "0.0". The B1 (swept) and C2 (low
- * accuracy) marks are not drawn either.
+ * -1.2 prints "-1.2" and 0 prints "0.0". The C2 / C3 (low accuracy) mark
+ * is not drawn.
+ *
+ * SWEPT MARK, drawn by owner ruling of 2026-12-30. When TECSOU holds 4
+ * (found by diver) or 6 (swept by wire drag) as a whole list token, the
+ * layer's icon is SOUNDSB1 (depth <= safety depth) or SOUNDGB1 (deeper), the
+ * open-topped bracket under the digits. It is an icon on this same layer, so
+ * MapLibre places or drops digits and bracket together. Deviation from the
+ * letter of S-52: the standard's B1 has a fixed size at a fixed offset from
+ * its digit symbols; here icon-text-fit stretches it to the width of the text
+ * digits and hangs it from the text box, wherever the text is anchored.
  *
  * @param depthAttr - The attribute name containing the depth value ("DEPTH" or "VALSOU")
  * @param filter - Optional additional filter to apply to the layer
@@ -2004,6 +2029,14 @@ export function SNDFRM04(
     colour(mode, "SNDG1"),
   ];
 
+  // A non-number depth prints no digits; the guard keeps a bracket from
+  // being drawn alone.
+  const swept: ExpressionFilterSpecification = [
+    "all",
+    ["==", ["typeof", depth], "number"],
+    listIncludes("TECSOU", "4", "6"),
+  ];
+
   return {
     type: "symbol",
     ...(filter ? { filter } : {}),
@@ -2013,6 +2046,15 @@ export function SNDFRM04(
       "text-size": 11,
       "text-allow-overlap": false,
       "symbol-placement": "point",
+      "icon-image": [
+        "case",
+        swept,
+        ["case", ["<=", depth, safetyDepth], "SOUNDSB1", "SOUNDGB1"],
+        "",
+      ],
+      "icon-text-fit": "width",
+      "icon-text-fit-padding": [0, 1, 0, 1],
+      "icon-offset": [0, SWEPT_MARK_OFFSET_Y],
     },
     paint: {
       "text-color": textColor,
