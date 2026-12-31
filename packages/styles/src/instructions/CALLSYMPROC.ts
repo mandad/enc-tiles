@@ -1920,18 +1920,31 @@ export function SEABED01(config: LayerConfig): ExpressionSpecification {
 
 /**
  * SNDFRM04 - 13.2.15 Symbolizing soundings, including safety depth
- * (S-52 PresLib 4.0, section 13.2.15)
+ * (S-52 PresLib 4.0, section 13.2.15; S-101 Rules/SNDFRM04.lua)
  *
  * Formats a depth value as text for display. Called by SOUNDG03, WRECKS05,
  * and OBSTRN07 when features have a sounding value (DEPTH or VALSOU).
  *
  * The S-52 spec composites individual digit symbols (SOUNDG10, SOUNDG25, etc.).
- * MapLibre can't composite multiple symbols per feature, so we render as
- * formatted text instead, matching the visual intent:
- *   - Depths < 10: show one decimal (e.g. "3.5")
- *   - Depths 10–30: show one decimal if non-zero (e.g. "15.2"), else integer ("15")
- *   - Depths > 30: integer only ("45")
+ * MapLibre can't composite multiple symbols per feature, so we render the
+ * same digits as text. With I the integer part of |depth|, every case
+ * TRUNCATES (never rounds up):
+ *   - I < 10: I and one decimal, always ("5" -> "5.0", "4.57" -> "4.5")
+ *   - I < 31 with a non-zero fraction: I and one decimal ("30.9", "10.04" -> "10.0")
+ *   - otherwise: I alone, no thousands separator ("10", "45.72" -> "45", "1234")
  *   - Colour: SNDG2 (shallow/black) when depth <= safetyDepth, SNDG1 (deep/grey) otherwise
+ *
+ * The digits are built with floor / % / to-string, not number-format:
+ * MapLibre treats a fraction-digits option of 0 as absent and number-format
+ * rounds, so it printed 45.72 as "45.72" and 9.99 as "10.0".
+ *
+ * DELIBERATE DEVIATION FROM S-52 — drying heights keep a minus sign. S-52
+ * draws a negative DEPTH_VALUE as the digits of its magnitude plus the A1
+ * underline mark, with no minus. The text renderer has no underline, and a
+ * separate mark sprite that failed to load or lost a collision would turn a
+ * drying height into a depth. A leading ASCII "-" cannot fail that way, so
+ * -1.2 prints "-1.2" and 0 prints "0.0". The B1 (swept) and C2 (low
+ * accuracy) marks are not drawn either.
  *
  * @param depthAttr - The attribute name containing the depth value ("DEPTH" or "VALSOU")
  * @param filter - Optional additional filter to apply to the layer
@@ -1945,24 +1958,42 @@ export function SNDFRM04(
   const depth: ExpressionSpecification = ["get", depthAttr];
   const absDepth: ExpressionSpecification = ["abs", depth];
 
+  // Whole tenths of |depth|, truncated, taken from |depth| * 10 and never from
+  // |depth| % 1 (2.3 % 1 = 0.2999..., which would print "2.2"). The epsilon
+  // (0.0001 tenths, i.e. 0.00001 m) guards a product that lands just under
+  // its integer, as a float32 tile value does (fround(2.3) = 2.2999999); it is
+  // far below the data's 0.01 m precision, so it never rounds a two-decimal
+  // value up. A value within 0.00001 m below a tenth is taken as float noise
+  // and prints that tenth (9.999999 -> "10", 30.99999 -> "31"), at most
+  // 0.00001 m deeper than the data. sounding-digits.test.ts checks every
+  // hundredth from 0 to 120 m, as double and as float32.
   const textField: ExpressionSpecification = [
-    "case",
-    ["<", absDepth, 10],
+    "let",
+    "tenths",
+    ["floor", ["+", ["*", absDepth, 10], 0.0001]],
     [
-      "number-format",
-      depth,
-      { "min-fraction-digits": 1, "max-fraction-digits": 1 },
-    ],
-    ["all", ["<=", absDepth, 30], ["!=", ["%", absDepth, 1], 0]],
-    [
-      "number-format",
-      depth,
-      { "min-fraction-digits": 1, "max-fraction-digits": 1 },
-    ],
-    [
-      "number-format",
-      depth,
-      { "min-fraction-digits": 0, "max-fraction-digits": 0 },
+      "let",
+      "whole",
+      ["floor", ["/", ["var", "tenths"], 10]],
+      [
+        "concat",
+        ["case", ["<", depth, 0], "-", ""],
+        ["to-string", ["var", "whole"]],
+        [
+          "case",
+          [
+            "any",
+            ["<", ["var", "whole"], 10],
+            [
+              "all",
+              ["<", ["var", "whole"], 31],
+              [">", absDepth, ["var", "whole"]],
+            ],
+          ],
+          ["concat", ".", ["to-string", ["%", ["var", "tenths"], 10]]],
+          "",
+        ],
+      ],
     ],
   ];
 
